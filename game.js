@@ -2,6 +2,7 @@
 import {drawWelcome} from "./welcome.js";
 import "./score-grid.js";
 import {drawLossCup,resetLossCup} from "./loss-cup.js";
+import {fetchScores,submitScore,makeScoreId} from "./leaderboard.js";
 const $=id=>document.getElementById(id), canvas=$("scene"), stage=$("stage"), gl=canvas.getContext("webgl2",{antialias:true,alpha:false});
 const levels=[
  {name:"Prairie",cols:12,rows:9,bg:"#dce9d5",tray:"#b2c8a9",rim:"#cbd9bd",hole:"#799676",grain:"#fbf3e4"},
@@ -67,12 +68,9 @@ const cube=mesh(cubeGeometry()), top=mesh(cellGeometry("top")),wall=mesh(cellGeo
 function draw(m,arr){if(!arr.length)return;if(!gl){drawSoft(m,arr);return;}gl.bindVertexArray(m.vao);gl.bindBuffer(gl.ARRAY_BUFFER,m.instances);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(arr),gl.DYNAMIC_DRAW);gl.drawArraysInstanced(gl.TRIANGLES,0,m.count,arr.length/10)}
 function obj(a,x,y,z,sx,sy,sz,color,ang=0){a.push(x,y,z,sx,sy,sz,...color,ang)}
 let baseCache=null, settledCache=null, settledEpoch=0, brushCtx=ctx;let level=0, cfg,W,D,holes=[],grains=[],staticBoxes=[],surface=[],inner=[],floors=[],fillCount=0,lostCount=0,results=[],phase="ready",pourStart=0,simElapsed=0,zoom=50,cw=0,ch=0;
-const scoreKey="ptit-caille.scores.v10";
-function readLocal(key,fallback){try{const raw=localStorage.getItem(key);return raw===null?fallback:JSON.parse(raw)}catch{return fallback}}
-function writeLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value));return true}catch{return false}}
-let leaderboard=readLocal(scoreKey,[]);if(!Array.isArray(leaderboard))leaderboard=[];
-leaderboard=leaderboard.filter(r=>r&&typeof r.name==="string"&&Number.isFinite(r.std)&&Array.isArray(r.trays)&&r.trays.length===4&&r.trays.every(t=>Array.isArray(t.counts)&&t.counts.length===108&&t.counts.every(Number.isFinite)));
-let latestScoreId=null,pendingScore=null;
+// Historic local scores remain in their original browser storage. Shared
+// scores come only from the public leaderboard, never from a silent upload.
+let leaderboard=[],latestScoreId=null,pendingScore=null,saving=false,loadingScores=false,scoreRequest=0,scoreLoadFailed=false;
 const pourPerMold=moldCapacity;
 const trayDuration=15000; let playDeadline=0,lastTimerSecond=-1;
 // Conveyor runs right to left; all physics coordinates remain tray-local.
@@ -213,17 +211,33 @@ function renderScores(){
  $("score-list").innerHTML=sorted.length?sorted.map((r,i)=>{
   const rank=i>0&&r.std===sorted[i-1].std?sorted.findIndex(t=>t.std===r.std)+1:i+1;
   return '<details data-score-index="'+i+'" data-rank="'+rank+'" class="score-row'+(r.id===latestScoreId?' recent':'')+'"><summary><span class="score-rank">'+rank+'</span><span class="score-name">'+safeText(r.name)+'</span><strong class="score-value">'+fmtDec(r.std)+'</strong><span class="score-chevron" aria-hidden="true"></span></summary><div class="score-detail"></div></details>';
- }).join(""):'<p class="score-empty">Aucune partie enregistrée pour le moment.</p>';
+ }).join(""):'<p class="score-empty">'+(loadingScores?"Chargement du classement…":scoreLoadFailed?"Le classement est momentanément indisponible.":"Aucune partie enregistrée pour le moment.")+'</p>';
 }
 $("score-list").addEventListener("toggle",e=>{
  const detail=e.target;if(!detail.open||detail.dataset?.scoreIndex===undefined)return;
  const r=visibleScores[Number(detail.dataset.scoreIndex)],panel=detail.querySelector(".score-detail");
  if(r&&panel&&!panel.hasChildNodes())panel.innerHTML=scoreMaps(r.trays);
 },true);
-function openScores(){phase="report";release();$("game").hidden=true;$("report").hidden=false;$("scores").hidden=true;renderScores();window.scrollTo({top:0,behavior:"instant"})}
+async function refreshLeaderboard(){
+ const request=++scoreRequest;loadingScores=true;scoreLoadFailed=false;
+ $("score-note").textContent="Classement partagé · Chargement…";
+ if(phase==="report"&&!leaderboard.length)renderScores();
+ try{
+  const fresh=await fetchScores();if(request!==scoreRequest)return;
+  leaderboard=fresh;loadingScores=false;
+  $("score-note").textContent="Classement partagé · Les 200 meilleurs scores";
+  if(phase==="report")renderScores();
+ }catch{
+  if(request!==scoreRequest)return;
+  scoreLoadFailed=true;loadingScores=false;
+  $("score-note").textContent=leaderboard.length?"Connexion indisponible · Dernier classement chargé":"Connexion indisponible · Rouvre le classement pour réessayer.";
+  if(phase==="report")renderScores();
+ }
+}
+function openScores(){phase="report";release();$("game").hidden=true;$("report").hidden=false;$("scores").hidden=true;renderScores();window.scrollTo({top:0,behavior:"instant"});void refreshLeaderboard()}
 function showReport(){
  const trays=results.map(r=>({counts:r.counts.slice(),capacity:moldCapacity})),std=calculateStats(trays.flatMap(r=>r.counts)).std;
- pendingScore={id:Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8),time:Date.now(),std,trays};
+ pendingScore={id:makeScoreId(),time:Date.now(),std,trays};
  $("my-result").hidden=false;$("my-score").textContent=fmtDec(std);
  $("my-maps").innerHTML=scoreMaps(trays);$("my-details").open=false;
  $("score-form").hidden=false;$("save-status").textContent="";
@@ -231,23 +245,35 @@ function showReport(){
  openScores();
 }
 function syncScoreButton(){
- $("save-score").disabled=!pendingScore||!$("player-name").value.trim();
+ $("save-score").disabled=saving||!pendingScore||!$("player-name").value.trim();
+ $("player-name").disabled=saving;
+ $("skip-score").disabled=saving;
 }
-function savePending(e){
- e?.preventDefault();if(!pendingScore)return;
+async function savePending(e){
+ e?.preventDefault();if(!pendingScore||saving)return;
  const name=$("player-name").value.trim().slice(0,32);
  if(!name){$("player-name").setCustomValidity("Indique un pseudo pour enregistrer ton score.");$("player-name").reportValidity();return}
- latestScoreId=pendingScore.id;leaderboard.push({...pendingScore,name});pendingScore=null;syncScoreButton();
- const saved=writeLocal(scoreKey,leaderboard);
- $("score-form").hidden=true;$("save-status").textContent=saved?"Score enregistré !":"Score ajouté pour cette session seulement.";
- $("score-note").textContent=saved?"Classement enregistré sur ce navigateur.":"Classement disponible pour cette session seulement.";
- renderScores();
+ const score=pendingScore;
+ saving=true;syncScoreButton();$("save-status").textContent="Enregistrement en ligne…";
+ try{
+  const saved=await submitScore(score,name);
+  latestScoreId=saved.id;
+  // Display the acknowledged score immediately, then reload the ranking.
+  leaderboard=leaderboard.filter(r=>r.id!==saved.id).concat(saved);
+  if(pendingScore===score){
+   pendingScore=null;$("score-form").hidden=true;
+   $("save-status").textContent="Score enregistré dans le classement partagé !";
+  }
+  if(phase==="report"){renderScores();void refreshLeaderboard()}
+ }catch{
+  if(pendingScore===score)$("save-status").textContent="Connexion impossible : réessaie. L’enregistrement n’a pas été confirmé.";
+ }finally{saving=false;syncScoreButton()}
 }
 $("scores").onclick=()=>{$("my-result").hidden=true;openScores()};
 $("replay").onclick=()=>setup(0);
 $("score-form").addEventListener("submit",savePending);
 $("player-name").addEventListener("input",()=>{$("player-name").setCustomValidity("");syncScoreButton()});
-$("skip-score").onclick=()=>{pendingScore=null;syncScoreButton();$("score-form").hidden=true;$("save-status").textContent="Score non enregistré."};
+$("skip-score").onclick=()=>{if(saving)return;pendingScore=null;syncScoreButton();$("score-form").hidden=true;$("save-status").textContent="Score non enregistré."};
 function resize(){let r=canvas.getBoundingClientRect();cw=Math.max(1,r.width);ch=Math.max(1,r.height);let d=Math.min(devicePixelRatio||1,2);canvas.width=Math.round(cw*d);canvas.height=Math.round(ch*d);if(gl)gl.viewport(0,0,canvas.width,canvas.height);let bw=ca*(W+.75)+sa*(D+.75),bh=se*(sa*(W+.75)+ca*(D+.75))+1.05;normalZoom=Math.max(1,Math.min((cw-26)/bw,(ch-160)/bh)*.94);zoom=normalZoom*(1-.29*viewMix);positionHud();if(gl){gl.uniform2f(uniform.viewport,cw,ch);gl.uniform1f(uniform.zoom,zoom)}else{ctx.setTransform(d,0,0,d,0,0);baseCache=null;settledCache=null;spriteCache.clear();spriteEpoch++}}
 // Anchor the numbered tokens just below the stationary tray corner. Keep them
 // fixed while the conveyor moves so the HUD does not slide out of the viewport.
