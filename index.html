@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#e9eee6"><title>P’tit Caillé</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bagel+Fat+One&amp;family=Cherry+Bomb+One&amp;display=swap"><link rel="stylesheet" href="style.css"></head>
+<body><canvas id="score-grid" aria-hidden="true"></canvas><main>
+<header class="site-header">
+  <div class="brand"><div class="mark"><i></i><i></i><i></i><i></i></div><h1>P’tit Caillé<span>.</span></h1></div>
+  <div class="header-actions"><button id="scores" class="quiet">Classement</button><button id="restart" class="quiet" title="Recommencer la partie"><span>↻</span> Recommencer</button></div>
+</header>
+<section id="game" class="game" aria-label="Jeu de moulage du caillé">
+  <div class="stage" id="stage">
+    <canvas id="scene" aria-label="Plateau 3D interactif"></canvas>
+    <div class="play-hud" id="hud">
+      <div class="big-clock" id="timer" role="timer" aria-label="Temps restant"><b id="time-left">15</b><span class="clock-unit" aria-hidden="true">s</span></div>
+      <canvas id="loss-cup" class="loss-cup" width="320" height="280" role="img" aria-label="Récipient vide"></canvas>
+      <div class="tray-steps" id="steps" aria-label="Progression des quatre plateaux"></div>
+    </div>
+    <div class="center-overlay welcome" id="overlay"><canvas id="welcome-art" aria-hidden="true"></canvas><div class="overlay-card"><h2 id="modal-title">À toi de jouer !</h2><p id="modal-desc">Tu as 15 secondes par plateau pour répartir le caillé dans les moules.</p><button class="primary" id="start">Commencer la partie</button></div></div>
+  </div>
+</section>
+<section id="report" class="report" aria-labelledby="report-title" hidden>
+<div class="report-heading"><div><h2 id="report-title">Tableau des scores</h2><p id="score-note">Classement enregistré sur ce navigateur.</p></div><button id="replay" class="primary">Jouer</button></div>
+<article id="my-result" class="my-result" hidden>
+<div class="result-top"><div><h3>Ta partie</h3><span>Écart-type global</span><strong id="my-score">0,00</strong></div><form id="score-form" class="score-form"><label class="player-label" for="player-name">Ton pseudo</label><div class="save-controls"><input id="player-name" class="player-input" maxlength="32" autocomplete="nickname" placeholder="Ton pseudo" required><button id="save-score" class="primary" type="submit" disabled>Enregistrer mon score</button></div><button id="skip-score" class="skip-score" type="button">Continuer sans enregistrer</button></form></div>
+<p id="save-status" role="status"></p><details class="my-details" id="my-details"><summary>Mes quatre plateaux</summary><div id="my-maps" class="score-detail"></div></details>
+</article><div class="score-board"><div class="score-head"><span>Place</span><span>Joueur</span><span>Écart-type global</span><span></span></div><div id="score-list"></div></div>
+</section>
+</main><script type="module" src="game.js"></script></body></html>
