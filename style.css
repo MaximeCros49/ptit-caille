@@ -338,3 +338,6 @@ main:has(#game:not([hidden]) .welcome:not([hidden])) .site-header .mark i{backgr
  .welcome .overlay-card p{font-size:16px;line-height:1.3}
  .welcome .overlay-card .primary{font-size:17px}
 }
+#mdr-retour {
+    pointer-events: auto !important;
+}
