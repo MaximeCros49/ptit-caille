@@ -86,11 +86,11 @@ function applyView(mix){
  if(gl)gl.uniform1f(uniform.zoom,zoom);
  else{baseCache=null;settledCache=null;spriteCache.clear();spriteEpoch++}
 }
-let tool={x:0,z:0,angle:0,aimAngle:null,cardinalAxis:0,active:false,shown:false,side:0};let target={x:0,z:0};let prev={x:0,z:0};
+let tool={x:0,z:0,angle:0,aimAngle:null,cardinalAxis:0,active:false,shown:false,side:0};let target={x:0,z:0};let prev={x:0,z:0};let releaseAfterStroke=false;
 let collectedLoss=0;
 const grainSize=.079, rimHeight=.44, rimWidth=.26, bladeHalf=2.93, bladeHeight=.80*4/3, bladeThickness=.135;
 // The equal-mass caillé grains are approximately 3 g each. Positions use scene units.
-const grainMassKg=.003, gravity=9.8, bladeMaxSpeed=9.0;
+const grainMassKg=.003, gravity=9.8;
 // Effective wet-curd parameters: damped motion, slow compaction upward,
 // and stronger downward settling. Rain timing remains unchanged.
 const curdGravity=15.0,curdFallSpeed=3.0,curdRiseSpeed=.78;
@@ -308,11 +308,11 @@ function rotateBy(degrees){
  tool.shown=true;
 }
 function cursor(ev){let r=canvas.getBoundingClientRect();let u=(ev.clientX-r.left-cw/2)/zoom,v=(ev.clientY-r.top-ch/2)/zoom;let d=v/se;target.x=ca*u+sa*d;target.z=-sa*u+ca*d;limitToolTarget();tool.shown=true}
-canvas.addEventListener("pointermove",e=>{if(phase!=="play")return;cursor(e);if(!tool.active){tool.x=target.x;tool.z=target.z}});
-canvas.addEventListener("pointerdown",e=>{if(e.button===2){e.preventDefault();if(phase==="play"){cursor(e);turn()}return}if(e.button!==0||phase!=="play")return;e.preventDefault();cursor(e);tool.x=target.x;tool.z=target.z;tool.active=true;tool.side=0;canvas.setPointerCapture(e.pointerId);canvas.classList.add("drag")});
+canvas.addEventListener("pointermove",e=>{if(phase!=="play"||releaseAfterStroke)return;cursor(e);if(!tool.active){tool.x=target.x;tool.z=target.z}});
+canvas.addEventListener("pointerdown",e=>{if(e.button===2){e.preventDefault();if(phase==="play"){cursor(e);turn()}return}if(e.button!==0||phase!=="play")return;e.preventDefault();releaseAfterStroke=false;cursor(e);tool.x=target.x;tool.z=target.z;tool.active=true;tool.side=0;canvas.setPointerCapture(e.pointerId);canvas.classList.add("drag")});
 canvas.addEventListener("contextmenu",e=>e.preventDefault());
-function release(){tool.active=false;tool.side=0;canvas.classList.remove("drag")}
-canvas.addEventListener("pointerup",e=>{if(e.button===0)release()});canvas.addEventListener("pointercancel",release);canvas.addEventListener("lostpointercapture",release);canvas.addEventListener("pointerleave",()=>{if(!tool.active)tool.shown=false});
+function release(){releaseAfterStroke=false;tool.active=false;tool.side=0;canvas.classList.remove("drag")}
+canvas.addEventListener("pointerup",e=>{if(e.button===0&&tool.active&&phase==="play"){cursor(e);releaseAfterStroke=true}else if(e.button===0)release()});canvas.addEventListener("pointercancel",release);canvas.addEventListener("lostpointercapture",()=>{if(!releaseAfterStroke)release()});canvas.addEventListener("pointerleave",()=>{if(!tool.active)tool.shown=false});
 // The cardinal shortcut alternates independently from manual rotation.
 function turn(){
  if(phase!=="play")return;
@@ -559,9 +559,11 @@ function physics(dt,now){
   tool.angle+=angularStep;
  }
  limitToolTarget();
- let dx=target.x-tool.x,dz=target.z-tool.z,dd=Math.hypot(dx,dz),step=Math.min(dd,dt*bladeMaxSpeed),mx=tool.active&&dd>0?dx/dd*step:0,mz=tool.active&&dd>0?dz/dd*step:0;
- tool.x+=mx;tool.z+=mz;clampTool(tool,tool.angle);
- mx=tool.x-prev.x;mz=tool.z-prev.z;
+ // Follow the pointer on every simulation frame, without a speed cap.
+ // Keep the previous pose for the existing swept-blade collision tests.
+ if(tool.active){tool.x=target.x;tool.z=target.z;}
+ clampTool(tool,tool.angle);
+ const mx=tool.x-prev.x,mz=tool.z-prev.z;
  let ux=Math.sin(tool.angle),uz=Math.cos(tool.angle),nx=uz,nz=-ux,normalMotion=mx*nx+mz*nz;
  if(Math.abs(normalMotion)>dt*.015)tool.side=Math.sign(normalMotion);
  let blade={ux,uz,nx,nz,oldUx,oldUz,oldNx:oldUz,oldNz:-oldUx,angularStep,side:tool.side,distance:Math.abs(normalMotion),speed:Math.abs(normalMotion)/dt};
@@ -733,7 +735,7 @@ function loop(now){
  // One larger swept step on busy frames; use two small ones whenever
  // the device has spare time. Never accumulate a runaway catch-up queue.
  const count=dt>.023&&recentPhysicsMs<8?2:1,begin=performance.now();
- for(let i=0;i<count;i++)physics(dt/count,now);
+ for(let i=0;i<count;i++){physics(dt/count,now);if(releaseAfterStroke)release();}
  recentPhysicsMs=recentPhysicsMs*.7+(performance.now()-begin)*.3;
  render(now);requestAnimationFrame(loop)
 }
